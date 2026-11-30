@@ -1,0 +1,25 @@
+services:
+  # Backend Web Service (FastAPI)
+  - type: web
+    name: smartscale-backend
+    runtime: python
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: SCALE_USE_MOCK
+        value: "true"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: smartscale-postgres
+          property: connectionString
+
+databases:
+  # Managed PostgreSQL Database
+  - name: smartscale-postgres
+    plan: free
+    databaseName: smartscale_db
+    user: smartscale_user

@@ -29,8 +29,13 @@ import {
   PurchaseOrderReceiveItemResponse,
 } from '../types';
 
+// Support production VITE_API_URL environment variable for Vercel deployment
+const API_BASE_URL = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL.replace(/\/+$/, '')}/api/v1`
+  : '/api/v1';
+
 const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },

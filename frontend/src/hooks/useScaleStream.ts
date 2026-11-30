@@ -23,11 +23,21 @@ export function useScaleStream(deviceId: number = 1) {
   const reconnectTimeoutRef = useRef<number | null>(null);
 
   const connect = useCallback(() => {
-    // Protocol ws:// or wss://
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // Use host or proxy
-    const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/api/v1/scales/${deviceId}/stream`;
+    let wsUrl: string;
+    const envWsUrl = import.meta.env.VITE_WS_URL;
+    const envApiUrl = import.meta.env.VITE_API_URL;
+
+    if (envWsUrl) {
+      const cleanWs = envWsUrl.replace(/\/+$/, '');
+      wsUrl = `${cleanWs}/api/v1/scales/${deviceId}/stream`;
+    } else if (envApiUrl) {
+      const cleanApi = envApiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
+      wsUrl = `${cleanApi}/api/v1/scales/${deviceId}/stream`;
+    } else {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const host = window.location.host;
+      wsUrl = `${protocol}//${host}/api/v1/scales/${deviceId}/stream`;
+    }
 
     try {
       const ws = new WebSocket(wsUrl);
