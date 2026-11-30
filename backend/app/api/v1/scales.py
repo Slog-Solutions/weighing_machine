@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_active_admin, get_current_user, get_db
+from backend.app.hardware.base import NormalizedReading
 from backend.app.hardware.manager import scale_manager
 from backend.app.hardware.mock_provider import MockScaleProvider
 from backend.app.models.scale_device import ScaleDevice
@@ -57,6 +58,14 @@ def list_scales(
         db.refresh(default_dev)
         devices = [default_dev]
     return devices
+
+
+@router.get("/ports/scan")
+def scan_serial_ports(
+    current_user: User = Depends(get_current_user),
+) -> Any:
+    """Scan all serial/COM ports visible to the backend host."""
+    return {"ports": scale_manager.get_available_ports()}
 
 
 @router.post("", response_model=ScaleDeviceResponse, status_code=status.HTTP_201_CREATED)
@@ -110,7 +119,7 @@ def get_scale_status(
 ) -> Any:
     reading = scale_manager.get_latest_reading(scale_id)
     provider = scale_manager.get_provider(scale_id)
-    connected = provider.is_connected() if provider else False
+    connected = scale_manager.is_remote_active(scale_id) or (provider.is_connected() if provider else False)
 
     return ScaleStatusResponse(
         device_id=scale_id,
@@ -118,6 +127,18 @@ def get_scale_status(
         status=reading.status.value,
         latest_reading=reading.model_dump(mode="json"),
     )
+
+
+@router.post("/{scale_id}/push-reading")
+def push_scale_reading(
+    scale_id: int,
+    reading_in: NormalizedReading,
+    current_user: User = Depends(get_current_user),
+) -> Any:
+    """Accept a live reading pushed from a connected browser Web Serial client or local bridge."""
+    reading = reading_in.model_copy(update={"device_id": scale_id})
+    scale_manager.push_remote_reading(scale_id, reading)
+    return {"status": "ok", "scale_id": scale_id}
 
 
 @router.post("/{scale_id}/connect")
@@ -128,15 +149,16 @@ def connect_scale(
     current_user: User = Depends(get_current_active_admin),
 ) -> Any:
     dev = db.query(ScaleDevice).filter(ScaleDevice.id == scale_id).first()
-    port = req.com_port or (dev.com_port if dev else "COM3")
+    port = req.com_port or (dev.com_port if dev else "AUTO")
     baud = req.baud_rate or (dev.baud_rate if dev else 9600)
 
     if req.use_mock:
         scale_manager.switch_to_mock(scale_id)
         msg = f"Switched device {scale_id} to MockScaleProvider"
     else:
-        scale_manager.switch_to_serial(scale_id, port=port, baudrate=baud)
-        msg = f"Switched device {scale_id} to SerialScaleProvider on {port} ({baud} baud)"
+        provider = scale_manager.switch_to_serial(scale_id, port=port, baudrate=baud)
+        active_port = getattr(provider, "port", port)
+        msg = f"Switched device {scale_id} to SerialScaleProvider ({active_port} @ {baud} baud)"
 
     return {"message": msg, "scale_id": scale_id}
 

@@ -206,3 +206,54 @@ class TestScaleManager:
 
         mgr.remove_listener(on_reading)
         mgr.stop()
+
+    def test_remote_reading_push_and_tare(self):
+        mgr = ScaleManager(use_mock=True)
+        mgr.start()
+
+        assert mgr.is_remote_active(1) is False
+
+        remote = NormalizedReading(
+            device_id=1,
+            weight_g=342.5,
+            gross_weight_g=342.5,
+            tare_weight_g=0.0,
+            net_weight_g=342.5,
+            unit="g",
+            stable=True,
+            status=ScaleStatus.CONNECTED,
+            raw_message="ST,GS,+000342.5g",
+        )
+        mgr.push_remote_reading(1, remote)
+
+        assert mgr.is_remote_active(1) is True
+        latest = mgr.get_latest_reading(1)
+        assert latest.gross_weight_g == 342.5
+        assert latest.stable is True
+
+        captured_tare = mgr.capture_tare(1)
+        assert captured_tare == 342.5
+        latest_after_tare = mgr.get_latest_reading(1)
+        assert latest_after_tare.tare_weight_g == 342.5
+        assert latest_after_tare.net_weight_g == 0.0
+
+        mgr.clear_remote_reading(1)
+        assert mgr.is_remote_active(1) is False
+        mgr.stop()
+
+    def test_list_available_ports_sorting(self, monkeypatch):
+        from types import SimpleNamespace
+        from backend.app.hardware import serial_provider
+
+        fake_ports = [
+            SimpleNamespace(device="COM1", description="Communications Port (COM1)", hwid="ACPI\\PNP0501"),
+            SimpleNamespace(device="COM7", description="USB-SERIAL CH340 (COM7)", hwid="USB VID:PID=1A86:7523"),
+        ]
+        monkeypatch.setattr(serial_provider.serial.tools.list_ports, "comports", lambda: fake_ports)
+
+        result = serial_provider.list_available_ports()
+        assert len(result) == 2
+        assert result[0]["device"] == "COM7"
+        assert result[0]["is_usb_serial"] is True
+        assert result[1]["device"] == "COM1"
+        assert result[1]["is_usb_serial"] is False

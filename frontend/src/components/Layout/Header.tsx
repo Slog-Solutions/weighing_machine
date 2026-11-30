@@ -1,15 +1,24 @@
 import React from 'react';
-import { LogOut, Activity, CheckCircle2, Scale, RotateCcw, Sparkles } from 'lucide-react';
+import { LogOut, Activity, CheckCircle2, Sparkles, Usb } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useScaleStream } from '../../hooks/useScaleStream';
 
 export const Header: React.FC = () => {
-  const { user, logout } = useAuth();
-  const { reading, tare, zero } = useScaleStream(1);
+  const { logout } = useAuth();
+  const {
+    reading,
+    tare,
+    zero,
+    usbConnected,
+    usbPortLabel,
+    webSerialSupported,
+    connectUsbScale,
+    disconnectUsbScale,
+  } = useScaleStream(1);
   const location = useLocation();
 
-  const isConnected = reading.status === 'CONNECTED' && !reading.is_stale;
+  const isConnected = usbConnected || (reading.status === 'CONNECTED' && !reading.is_stale);
 
   // Derive human-readable page title
   const getPageTitle = () => {
@@ -67,7 +76,7 @@ export const Header: React.FC = () => {
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-slate-950/90 border border-slate-800 text-xs font-mono shadow-inner">
           {/* Status Indicator */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" title={usbPortLabel || undefined}>
             <span
               className={`w-2.5 h-2.5 rounded-full ${
                 isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'
@@ -78,7 +87,11 @@ export const Header: React.FC = () => {
                 isConnected ? 'text-emerald-400' : 'text-rose-400'
               }`}
             >
-              {isConnected ? 'SCALE 1 ONLINE' : 'SCALE DISCONNECTED'}
+              {usbConnected
+                ? 'USB SCALE LIVE'
+                : isConnected
+                ? 'SCALE 1 ONLINE'
+                : 'SCALE DISCONNECTED'}
             </span>
           </div>
 
@@ -125,10 +138,43 @@ export const Header: React.FC = () => {
                 >
                   Zero
                 </button>
+                {webSerialSupported && !usbConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void connectUsbScale()}
+                    className="ml-1 px-2 py-0.5 rounded bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 text-[10px] font-bold border border-blue-500/40 transition-colors flex items-center gap-1"
+                    title="Connect physical scale via USB/COM port in browser"
+                  >
+                    <Usb className="w-3 h-3" />
+                    Pair USB
+                  </button>
+                )}
+                {usbConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void disconnectUsbScale()}
+                    className="ml-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900/50 text-slate-400 hover:text-rose-300 text-[10px] font-bold border border-slate-700 transition-colors"
+                    title="Disconnect browser USB scale"
+                  >
+                    Unplug
+                  </button>
+                )}
               </div>
             </>
+          ) : webSerialSupported ? (
+            <button
+              type="button"
+              onClick={() => void connectUsbScale()}
+              className="px-2.5 py-0.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm shadow-blue-600/30"
+              title="Select any COM / USB port to connect your physical scale"
+            >
+              <Usb className="w-3 h-3" />
+              Connect USB Scale
+            </button>
           ) : (
-            <span className="text-slate-500 text-[11px]">Check COM4 Connection</span>
+            <Link to="/scales" className="text-blue-400 hover:text-blue-300 text-[11px] underline">
+              Configure Scale Port
+            </Link>
           )}
         </div>
 

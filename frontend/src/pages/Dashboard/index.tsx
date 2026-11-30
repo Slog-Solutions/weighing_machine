@@ -26,9 +26,9 @@ export const DashboardPage: React.FC = () => {
   const [metrics, setMetrics] = useState<DashboardReport | null>(null);
   const [recentTxns, setRecentTxns] = useState<InventoryTransaction[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const { reading, tare, zero } = useScaleStream(1);
+  const { reading, tare, zero, usbConnected, usbPortLabel } = useScaleStream(1);
 
-  const isConnected = reading.status === 'CONNECTED' && !reading.is_stale;
+  const isConnected = usbConnected || (reading.status === 'CONNECTED' && !reading.is_stale);
 
   useEffect(() => {
     const fetchDashboard = async () => {
@@ -202,7 +202,7 @@ export const DashboardPage: React.FC = () => {
                       isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
                     }`}
                   />
-                  {isConnected ? 'ONLINE (COM4)' : 'DISCONNECTED'}
+                  {usbConnected ? `ONLINE (${usbPortLabel || 'USB'})` : isConnected ? 'ONLINE (AUTO)' : 'DISCONNECTED'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-1">

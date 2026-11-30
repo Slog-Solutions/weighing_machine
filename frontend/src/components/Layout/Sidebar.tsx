@@ -29,9 +29,9 @@ export const Sidebar: React.FC = () => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [showMore, setShowMore] = useState<boolean>(false);
-  const { reading, tare, zero } = useScaleStream(1);
+  const { reading, tare, zero, usbConnected, webSerialSupported, connectUsbScale } = useScaleStream(1);
 
-  const isConnected = reading.status === 'CONNECTED' && !reading.is_stale;
+  const isConnected = usbConnected || (reading.status === 'CONNECTED' && !reading.is_stale);
 
   // 5 Primary Daily Operations
   const primaryLinks = [
@@ -205,7 +205,7 @@ export const Sidebar: React.FC = () => {
                   }`}
                 />
                 <span className="font-mono text-[11px] font-bold text-slate-300">
-                  {isConnected ? 'SCALE 1 (COM4)' : 'SCALE OFFLINE'}
+                  {usbConnected ? 'USB SCALE LIVE' : isConnected ? 'SCALE 1 ONLINE' : 'SCALE OFFLINE'}
                 </span>
               </div>
               {isConnected && (
@@ -219,13 +219,23 @@ export const Sidebar: React.FC = () => {
               )}
             </div>
 
-            {isConnected && (
+            {isConnected ? (
               <div className="flex items-baseline justify-between pt-1 border-t border-slate-800">
                 <span className="text-[10px] text-slate-400 font-mono">Weight:</span>
                 <span className="font-mono-num font-bold text-emerald-400 text-sm">
                   {reading.gross_weight_g.toFixed(2)} g
                 </span>
               </div>
+            ) : (
+              webSerialSupported && (
+                <button
+                  type="button"
+                  onClick={() => void connectUsbScale()}
+                  className="w-full py-1.5 px-2 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 font-semibold text-[10px] border border-blue-500/40 flex items-center justify-center gap-1 transition-colors"
+                >
+                  Auto-Connect USB Scale
+                </button>
+              )
             )}
 
             <div className="grid grid-cols-2 gap-1.5 pt-1">

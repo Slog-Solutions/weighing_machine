@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ScaleProvider } from './context/ScaleContext';
 import { Layout } from './components/Layout/Layout';
 import { LoginPage } from './pages/Login';
 import { DashboardPage } from './pages/Dashboard';
@@ -55,7 +56,9 @@ export const App: React.FC = () => {
               path="/"
               element={
                 <ProtectedRoute>
-                  <Layout />
+                  <ScaleProvider>
+                    <Layout />
+                  </ScaleProvider>
                 </ProtectedRoute>
               }
             >

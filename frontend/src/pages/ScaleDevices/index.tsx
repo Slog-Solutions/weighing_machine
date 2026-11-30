@@ -1,32 +1,38 @@
 import React, { useState, useEffect } from 'react';
 import {
   Cpu,
-  Scale,
-  Activity,
   CheckCircle2,
-  AlertTriangle,
-  RotateCcw,
   Zap,
   Radio,
   Sliders,
-  Check,
-  Power,
   RefreshCw,
+  Usb,
+  Power,
 } from 'lucide-react';
 import { scaleApi } from '../../services/api';
 import { ScaleDevice } from '../../types';
 import { useScaleStream } from '../../hooks/useScaleStream';
 
 export const ScaleDevicesPage: React.FC = () => {
-  const { reading, tare, zero } = useScaleStream(1);
+  const {
+    reading,
+    usbConnected,
+    usbPortLabel,
+    webSerialSupported,
+    connectUsbScale,
+    disconnectUsbScale,
+  } = useScaleStream(1);
 
-  const [scales, setScales] = useState<ScaleDevice[]>([]);
   const [selectedScale, setSelectedScale] = useState<ScaleDevice | null>(null);
 
   // Connection settings
   const [useMock, setUseMock] = useState<boolean>(true);
-  const [comPort, setComPort] = useState<string>('COM3');
+  const [comPort, setComPort] = useState<string>('AUTO');
   const [baudRate, setBaudRate] = useState<number>(9600);
+  const [detectedPorts, setDetectedPorts] = useState<
+    Array<{ device: string; description: string; hwid: string; is_usb_serial: boolean }>
+  >([]);
+  const [scanningPorts, setScanningPorts] = useState<boolean>(false);
 
   // Mock control sliders
   const [mockWeight, setMockWeight] = useState<number>(550.0);
@@ -34,14 +40,25 @@ export const ScaleDevicesPage: React.FC = () => {
 
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const scanBackendPorts = async () => {
+    setScanningPorts(true);
+    try {
+      const ports = await scaleApi.scanPorts();
+      setDetectedPorts(ports);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setScanningPorts(false);
+    }
+  };
+
   const fetchScales = async () => {
     try {
       const data = await scaleApi.getScales();
-      setScales(data);
       if (data.length > 0) {
         setSelectedScale(data[0]);
-        setComPort(data[0].com_port);
-        setBaudRate(data[0].baud_rate);
+        setComPort(data[0].com_port || 'AUTO');
+        setBaudRate(data[0].baud_rate || 9600);
         setUseMock(data[0].connection_type === 'MOCK');
       }
     } catch (e) {
@@ -51,7 +68,20 @@ export const ScaleDevicesPage: React.FC = () => {
 
   useEffect(() => {
     fetchScales();
+    scanBackendPorts();
   }, []);
+
+  const handleConnectUsb = async () => {
+    const ok = await connectUsbScale(baudRate);
+    if (ok) {
+      setFeedback('USB Scale paired and streaming live! It will now auto-connect whenever plugged into any USB port.');
+    }
+  };
+
+  const handleDisconnectUsb = async () => {
+    await disconnectUsbScale();
+    setFeedback('Disconnected browser USB scale.');
+  };
 
   const handleApplyConnection = async () => {
     if (!selectedScale) return;
@@ -120,13 +150,67 @@ export const ScaleDevicesPage: React.FC = () => {
         </div>
       )}
 
+      {/* ================= BROWSER DIRECT USB AUTO-CONNECT (FOR CLOUD / ANY PORT) ================= */}
+      <div className="rounded-3xl bg-gradient-to-r from-blue-950/60 via-slate-900 to-emerald-950/40 border border-blue-500/30 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-blue-500/20 text-blue-400 border border-blue-500/30">
+              <Usb className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                Direct Browser USB Scale (Cloud & Any-Port Auto-Connect)
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                    usbConnected
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700'
+                  }`}
+                >
+                  {usbConnected ? `CONNECTED (${usbPortLabel})` : 'NOT PAIRED IN BROWSER'}
+                </span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                Works on Vercel &amp; Render! Select your scale port once (COM3, COM4, COM5, etc.) — Chrome/Edge will automatically reconnect whenever you plug it in.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {!webSerialSupported ? (
+            <span className="text-xs text-amber-400 bg-amber-950/50 border border-amber-700/50 px-3 py-2 rounded-xl">
+              Use Chrome or Edge browser for direct USB scale connection
+            </span>
+          ) : usbConnected ? (
+            <button
+              type="button"
+              onClick={handleDisconnectUsb}
+              className="px-4 py-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
+            >
+              <Power className="w-4 h-4" />
+              Disconnect USB Scale
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnectUsb}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-blue-600/30 transition-all cursor-pointer"
+            >
+              <Usb className="w-4 h-4" />
+              Pair / Connect Any USB Scale
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* ================= LEFT PANEL: PHYSICAL SCALE COM PORT SETTINGS ================= */}
         <div className="lg:col-span-6 glass-card rounded-3xl p-6 space-y-5">
           <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold tracking-wide uppercase text-slate-300 flex items-center gap-2">
               <Radio className="w-4 h-4 text-blue-400" />
-              Serial Port & Machine Profile
+              Backend Host Serial Auto-Scan
             </h2>
             <span className="text-xs font-mono text-emerald-400 font-bold">{reading.status}</span>
           </div>
@@ -164,14 +248,32 @@ export const ScaleDevicesPage: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-medium text-slate-400 block mb-1">Target COM Port</label>
-              <input
-                type="text"
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-slate-400">Target COM Port</label>
+                <button
+                  type="button"
+                  onClick={scanBackendPorts}
+                  className="text-[10px] text-blue-400 hover:text-blue-300 flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${scanningPorts ? 'animate-spin' : ''}`} />
+                  Scan
+                </button>
+              </div>
+              <select
                 value={comPort}
                 onChange={(e) => setComPort(e.target.value)}
-                placeholder="COM3"
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
-              />
+              >
+                <option value="AUTO">AUTO (Scan &amp; Connect Any Port)</option>
+                {detectedPorts.map((p) => (
+                  <option key={p.device} value={p.device}>
+                    {p.device} — {p.description}
+                  </option>
+                ))}
+                {comPort !== 'AUTO' && !detectedPorts.some((p) => p.device === comPort) && (
+                  <option value={comPort}>{comPort}</option>
+                )}
+              </select>
             </div>
             <div>
               <label className="text-xs font-medium text-slate-400 block mb-1">Baud Rate</label>

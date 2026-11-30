@@ -7,6 +7,7 @@ import {
   InventoryBalance,
   InventoryTransaction,
   LowStockItem,
+  NormalizedReading,
   Product,
   ScaleDevice,
   ScaleStatusType,
@@ -156,6 +157,14 @@ export const scaleApi = {
       simulate_overload: overload || false,
       simulate_disconnect: disconnect || false,
     });
+    return res.data;
+  },
+  scanPorts: async (): Promise<Array<{ device: string; description: string; hwid: string; is_usb_serial: boolean }>> => {
+    const res = await api.get('/scales/ports/scan');
+    return res.data?.ports || [];
+  },
+  pushReading: async (id: number, reading: NormalizedReading) => {
+    const res = await api.post(`/scales/${id}/push-reading`, reading);
     return res.data;
   },
 };

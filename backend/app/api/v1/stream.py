@@ -38,16 +38,47 @@ async def websocket_scale_stream(websocket: WebSocket, device_id: int):
                 pass
 
     scale_manager.add_listener(on_new_reading)
+    pushed_remote = False
 
-    try:
-        # Immediately send current state
+    async def sender_loop():
         initial_reading = scale_manager.get_latest_reading(device_id)
         await websocket.send_text(initial_reading.model_dump_json())
-
         while True:
-            # Wait for next reading from queue
             reading = await q.get()
             await websocket.send_text(reading.model_dump_json())
+
+    async def receiver_loop():
+        nonlocal pushed_remote
+        while True:
+            raw_text = await websocket.receive_text()
+            try:
+                payload = json.loads(raw_text)
+                msg_type = payload.get("type")
+                if msg_type == "client_reading" and isinstance(payload.get("reading"), dict):
+                    reading_data = payload["reading"]
+                    reading_data["device_id"] = device_id
+                    normalized = NormalizedReading(**reading_data)
+                    scale_manager.push_remote_reading(device_id, normalized)
+                    pushed_remote = True
+                elif msg_type == "client_disconnect":
+                    scale_manager.clear_remote_reading(device_id)
+                    pushed_remote = False
+            except Exception as parse_err:
+                logger.debug(f"Ignored invalid WS message from client: {parse_err}")
+
+    try:
+        send_task = asyncio.create_task(sender_loop())
+        recv_task = asyncio.create_task(receiver_loop())
+        done, pending = await asyncio.wait(
+            [send_task, recv_task],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in done:
+            exc = task.exception()
+            if exc and not isinstance(exc, WebSocketDisconnect):
+                raise exc
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected for scale {device_id}")
@@ -55,3 +86,5 @@ async def websocket_scale_stream(websocket: WebSocket, device_id: int):
         logger.warning(f"WebSocket stream error for scale {device_id}: {e}")
     finally:
         scale_manager.remove_listener(on_new_reading)
+        if pushed_remote:
+            scale_manager.clear_remote_reading(device_id)

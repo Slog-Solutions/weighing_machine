@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     # Hardware Defaults
     SCALE_USE_MOCK: bool = False
-    SCALE_DEFAULT_COM_PORT: str = "COM4"
+    SCALE_DEFAULT_COM_PORT: str = "AUTO"
     SCALE_DEFAULT_BAUDRATE: int = 9600
     SCALE_CAPACITY_G: float = 20000.0  # 20 kg
     SCALE_DIVISION_G: float = 1.0       # 1 gram

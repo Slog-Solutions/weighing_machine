@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 import logging
 import threading
 import time
-from typing import Optional
+from typing import Dict, List, Optional
 import uuid
 import sys
 
 import serial
+import serial.tools.list_ports
 
 if sys.platform == "win32":
     import ctypes
@@ -98,18 +99,59 @@ from backend.app.hardware.stability import StabilityDetector
 
 logger = logging.getLogger(__name__)
 
+_USB_SERIAL_HINTS = (
+    "ch340",
+    "ch341",
+    "ftdi",
+    "cp210",
+    "pl2303",
+    "prolific",
+    "usb serial",
+    "usb-serial",
+    "silicon labs",
+    "ttyusb",
+    "ttyacm",
+    "uart",
+)
+
+
+def list_available_ports() -> List[Dict[str, str]]:
+    """
+    Scan all serial/COM ports attached to the host machine.
+    Prioritizes USB-to-Serial scale adapters ahead of legacy COM ports.
+    """
+    ports = []
+    try:
+        for info in serial.tools.list_ports.comports():
+            desc = (info.description or "").strip()
+            hwid = (info.hwid or "").strip()
+            combined = f"{info.device} {desc} {hwid}".lower()
+            is_usb = any(hint in combined for hint in _USB_SERIAL_HINTS) or "usb" in combined
+            ports.append({
+                "device": info.device,
+                "description": desc or "Serial Port",
+                "hwid": hwid,
+                "is_usb_serial": is_usb,
+            })
+    except Exception as e:
+        logger.warning(f"Failed to enumerate serial ports: {e}")
+
+    # Sort USB serial adapters first, then by port name
+    ports.sort(key=lambda p: (not p["is_usb_serial"], p["device"]))
+    return ports
+
 
 class SerialScaleProvider(ScaleProvider):
     """
     Manages physical RS232 / USB serial connection to the weighing scale.
-    Runs a threaded reader loop that continuously parses incoming ASCII messages,
-    updates the latest reading cache, and detects connection faults.
+    Supports explicit port ('COM4') or automatic port scanning ('AUTO'),
+    with automatic fallback across any available USB-serial port when moved/unplugged.
     """
 
     def __init__(
         self,
         device_id: int = 1,
-        port: str = "COM3",
+        port: str = "AUTO",
         baudrate: int = 9600,
         bytesize: int = 8,
         parity: str = "N",
@@ -118,9 +160,11 @@ class SerialScaleProvider(ScaleProvider):
         stale_threshold_sec: float = 3.0,
         auto_reconnect: bool = True,
         reconnect_interval_sec: float = 2.0,
+        auto_fallback: bool = True,
     ):
         self.device_id = device_id
-        self.port = port
+        self.configured_port = port or "AUTO"
+        self.port = self.configured_port
         self.baudrate = baudrate
         self.bytesize = bytesize
         self.parity = parity
@@ -129,6 +173,7 @@ class SerialScaleProvider(ScaleProvider):
         self.stale_threshold_sec = stale_threshold_sec
         self.auto_reconnect = auto_reconnect
         self.reconnect_interval_sec = reconnect_interval_sec
+        self.auto_fallback = auto_fallback
 
         self._serial: Optional[serial.Serial] = None
         self._is_running = False
@@ -214,40 +259,130 @@ class SerialScaleProvider(ScaleProvider):
                 self._latest_reading.net_weight_g = max(0.0, self._latest_reading.gross_weight_g - self._current_tare_g)
         return True
 
-    def _open_serial(self) -> bool:
+    def _try_open_port(self, port_name: str):
+        """Attempt to open a single serial port via PySerial or native Win32 fallback."""
         try:
-            self._serial = serial.Serial(
-                port=self.port,
+            handle = serial.Serial(
+                port=port_name,
                 baudrate=self.baudrate,
                 bytesize=self.bytesize,
                 parity=self.parity,
                 stopbits=self.stopbits,
-                timeout=self.timeout,
+                timeout=0.3,
             )
+            logger.info(f"Opened serial port {port_name} at {self.baudrate} baud")
+            return handle
+        except (serial.SerialException, OSError) as e:
+            logger.debug(f"PySerial could not open {port_name}: {e}. Attempting native Win32 fallback...")
+            if sys.platform == "win32" and _Win32CommWrapper is not None:
+                try:
+                    win_wrapper = _Win32CommWrapper(port_name)
+                    if win_wrapper.open():
+                        logger.info(f"Successfully opened {port_name} via native Win32 fallback wrapper")
+                        return win_wrapper
+                except Exception as win_err:
+                    logger.debug(f"Native Win32 fallback failed on {port_name}: {win_err}")
+        return None
+
+    def _probe_port_for_scale_data(self, handle, probe_sec: float = 0.5) -> bool:
+        """Briefly read from an open port to see if recognizable scale weight ASCII packets arrive."""
+        deadline = time.time() + probe_sec
+        buf = bytearray()
+        while time.time() < deadline:
+            try:
+                waiting = getattr(handle, "in_waiting", 1) or 1
+                chunk = handle.read(min(waiting, 64))
+                if chunk:
+                    buf.extend(chunk)
+                    text = buf.decode("ascii", errors="ignore")
+                    for line in text.replace("\r", "\n").split("\n"):
+                        if line.strip() and self._parser.parse(line.strip()) is not None:
+                            return True
+            except Exception:
+                return False
+            time.sleep(0.05)
+        return False
+
+    def _open_serial(self) -> bool:
+        available = list_available_ports()
+        available_names = [p["device"] for p in available]
+        is_auto = not self.configured_port or self.configured_port.upper() == "AUTO"
+
+        candidates: List[str] = []
+        if not is_auto:
+            candidates.append(self.configured_port)
+            if self.auto_fallback:
+                for p in available_names:
+                    if p != self.configured_port:
+                        candidates.append(p)
+        else:
+            candidates = available_names
+
+        if not candidates:
+            with self._lock:
+                self._status = ScaleStatus.DISCONNECTED
+                self._serial = None
+            return False
+
+        # If explicit port is available and opens, use it directly without probe delay
+        if not is_auto and candidates[0] == self.configured_port:
+            handle = self._try_open_port(self.configured_port)
+            if handle is not None:
+                self.port = self.configured_port
+                self._serial = handle
+                with self._lock:
+                    self._status = ScaleStatus.CONNECTED
+                    self._last_received_time = time.time()
+                return True
+
+        # Auto-scan across candidate ports
+        fallback_handle = None
+        fallback_port = None
+        probe_list = candidates if is_auto else candidates[1:]
+
+        for port_name in probe_list:
+            handle = self._try_open_port(port_name)
+            if handle is None:
+                continue
+
+            # If there's only 1 port available, or it actively emits valid scale packets, lock onto it!
+            if len(probe_list) == 1 or self._probe_port_for_scale_data(handle, probe_sec=0.5):
+                if fallback_handle is not None:
+                    try:
+                        fallback_handle.close()
+                    except Exception:
+                        pass
+                self.port = port_name
+                self._serial = handle
+                with self._lock:
+                    self._status = ScaleStatus.CONNECTED
+                    self._last_received_time = time.time()
+                logger.info(f"Auto-connected weighing scale on port {port_name}")
+                return True
+
+            # Keep the first openable USB/serial port as fallback if scale transmits only on demand
+            if fallback_handle is None:
+                fallback_handle = handle
+                fallback_port = port_name
+            else:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+
+        if fallback_handle is not None and fallback_port is not None:
+            self.port = fallback_port
+            self._serial = fallback_handle
             with self._lock:
                 self._status = ScaleStatus.CONNECTED
                 self._last_received_time = time.time()
-            logger.info(f"Opened serial port {self.port} at {self.baudrate} baud")
+            logger.info(f"Auto-connected weighing scale on fallback port {fallback_port}")
             return True
-        except (serial.SerialException, OSError) as e:
-            logger.warning(f"PySerial could not open {self.port}: {e}. Attempting native Win32 fallback...")
-            if sys.platform == "win32" and _Win32CommWrapper is not None:
-                try:
-                    win_wrapper = _Win32CommWrapper(self.port)
-                    if win_wrapper.open():
-                        self._serial = win_wrapper
-                        with self._lock:
-                            self._status = ScaleStatus.CONNECTED
-                            self._last_received_time = time.time()
-                        logger.info(f"Successfully opened {self.port} via native Win32 fallback wrapper")
-                        return True
-                except Exception as win_err:
-                    logger.error(f"Native Win32 fallback failed on {self.port}: {win_err}")
 
-            with self._lock:
-                self._status = ScaleStatus.ERROR
-                self._serial = None
-            return False
+        with self._lock:
+            self._status = ScaleStatus.ERROR
+            self._serial = None
+        return False
 
     def _close_serial(self) -> None:
         with self._lock:
