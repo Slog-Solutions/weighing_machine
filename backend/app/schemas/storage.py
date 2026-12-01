@@ -16,7 +16,7 @@ class WarehouseCreate(WarehouseBase):
     pass
 
 
-class WarehouseResponse(WarehouseBase):
+class WarehouseBriefResponse(WarehouseBase):
     id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
@@ -35,8 +35,21 @@ class StorageLocationCreate(StorageLocationBase):
     pass
 
 
+class StorageLocationBriefResponse(StorageLocationBase):
+    id: int
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WarehouseResponse(WarehouseBase):
+    id: int
+    created_at: datetime
+    locations: List[StorageLocationBriefResponse] = []
+    model_config = ConfigDict(from_attributes=True)
+
+
 class StorageLocationResponse(StorageLocationBase):
     id: int
     created_at: datetime
-    warehouse: Optional[WarehouseResponse] = None
+    warehouse: Optional[WarehouseBriefResponse] = None
     model_config = ConfigDict(from_attributes=True)

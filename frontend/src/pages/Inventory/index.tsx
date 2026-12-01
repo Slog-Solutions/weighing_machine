@@ -98,7 +98,7 @@ export const InventoryPage: React.FC = () => {
     // Pick first available destination bin that is not the source
     const allBins = warehouses.flatMap((w) => w.locations || []);
     const dest = allBins.find((loc) => loc.id !== b.storage_location_id);
-    if (dest) setToLocationId(dest.id);
+    setToLocationId(dest ? dest.id : 0);
 
     setTransferModalOpen(true);
   };
@@ -106,6 +106,10 @@ export const InventoryPage: React.FC = () => {
   const handleConfirmTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!transferBalance) return;
+    if (!toLocationId) {
+      setTransferError('Please select a valid destination storage bin (or create a second bin in Warehouses).');
+      return;
+    }
     if (transferQty <= 0) {
       setTransferError('Transfer quantity must be greater than 0.');
       return;
@@ -469,17 +473,29 @@ export const InventoryPage: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500 font-mono"
                   required
                 >
-                  {warehouses.map((w) => (
-                    <optgroup key={w.id} label={w.name}>
-                      {(w.locations || [])
-                        .filter((loc) => loc.id !== transferBalance.storage_location_id)
-                        .map((loc) => (
-                          <option key={loc.id} value={loc.id}>
-                            {loc.location_code} {loc.description ? `(${loc.description})` : ''}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
+                  {warehouses.every(
+                    (w) => (w.locations || []).filter((loc) => loc.id !== transferBalance.storage_location_id).length === 0
+                  ) ? (
+                    <option value={0} disabled>
+                      No other storage bins available — add another bin in Warehouses
+                    </option>
+                  ) : (
+                    warehouses.map((w) => {
+                      const validBins = (w.locations || []).filter(
+                        (loc) => loc.id !== transferBalance.storage_location_id
+                      );
+                      if (validBins.length === 0) return null;
+                      return (
+                        <optgroup key={w.id} label={w.name}>
+                          {validBins.map((loc) => (
+                            <option key={loc.id} value={loc.id}>
+                              {loc.location_code} {loc.description ? `(${loc.description})` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })
+                  )}
                 </select>
                 <span className="text-[11px] text-slate-400 flex items-center gap-1 mt-1 font-mono">
                   <BarcodeIcon className="w-3.5 h-3.5 text-blue-400" />

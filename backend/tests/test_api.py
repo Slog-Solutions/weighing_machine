@@ -18,6 +18,8 @@ from backend.app.api.v1.categories import create_category, list_categories
 from backend.app.api.v1.products import create_product, list_products
 from backend.app.api.v1.calibration import calculate_calibration_preview
 from backend.app.api.v1.reports import get_dashboard_metrics
+from backend.app.api.v1.warehouses import list_warehouses
+from backend.app.schemas.storage import WarehouseResponse
 from backend.app.main import health_check
 
 
@@ -110,3 +112,13 @@ class TestAPIRouteHandlers:
         res = get_dashboard_metrics(db=api_db, current_user=admin)
         assert res.total_products >= 0
         assert res.scale_status is not None
+
+    def test_list_warehouses_includes_locations(self, api_db):
+        admin = api_db.query(User).first()
+        warehouses = list_warehouses(db=api_db, current_user=admin)
+        assert len(warehouses) == 1
+        serialized = WarehouseResponse.model_validate(warehouses[0])
+        assert len(serialized.locations) == 3
+        codes = {loc.location_code for loc in serialized.locations}
+        assert "WH1-REC-01" in codes
+        assert "WH1-SHIP-01" in codes

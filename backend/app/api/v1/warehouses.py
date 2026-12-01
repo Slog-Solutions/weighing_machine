@@ -3,7 +3,7 @@ Warehouses & Storage Locations API Endpoints
 """
 from typing import Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.app.api.deps import (
     get_current_active_manager_or_admin,
@@ -28,7 +28,12 @@ def list_warehouses(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Any:
-    warehouses = db.query(Warehouse).order_by(Warehouse.name.asc()).all()
+    warehouses = (
+        db.query(Warehouse)
+        .options(selectinload(Warehouse.locations))
+        .order_by(Warehouse.name.asc())
+        .all()
+    )
     if not warehouses:
         # Seed default Main Facility warehouse
         wh = Warehouse(name="Main Facility", address="Central Storage Plant", is_active=True)
@@ -42,8 +47,14 @@ def list_warehouses(
         bin3 = StorageLocation(warehouse_id=wh.id, location_code="WH1-SHIP-01", location_type="BIN", description="Outward Dispatch Bin")
         db.add_all([bin1, bin2, bin3])
         db.commit()
+        db.refresh(wh)
 
-        warehouses = [wh]
+        warehouses = (
+            db.query(Warehouse)
+            .options(selectinload(Warehouse.locations))
+            .filter(Warehouse.id == wh.id)
+            .all()
+        )
     return warehouses
 
 
