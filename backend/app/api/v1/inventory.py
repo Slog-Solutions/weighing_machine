@@ -38,6 +38,7 @@ def get_inventory_balances(
         warehouse_id=warehouse_id,
         storage_location_id=storage_location_id,
     )
+    product_totals = InventoryService.get_product_totals(db)
     res = []
     for b in balances:
         prod = b.product
@@ -53,6 +54,7 @@ def get_inventory_balances(
                 location_code=loc.location_code,
                 warehouse_name=loc.warehouse.name if loc.warehouse else "Main",
                 quantity_on_hand=b.quantity_on_hand,
+                total_product_stock=product_totals.get(prod.id, b.quantity_on_hand),
                 minimum_stock=prod.minimum_stock,
                 apw_g=apw,
                 updated_at=b.updated_at,

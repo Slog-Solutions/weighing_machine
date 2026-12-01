@@ -163,6 +163,7 @@ export interface InventoryBalance {
   location_code: string;
   warehouse_name: string;
   quantity_on_hand: number;
+  total_product_stock?: number;
   minimum_stock: number;
   apw_g?: number;
   updated_at: string;

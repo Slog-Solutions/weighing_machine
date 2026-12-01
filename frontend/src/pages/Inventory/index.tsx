@@ -1,22 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Boxes,
-  Plus,
   Scale,
   Search,
   MapPin,
   AlertTriangle,
-  SlidersHorizontal,
   X,
-  History,
   CheckCircle2,
   ArrowRightLeft,
   ArrowRight,
   Barcode as BarcodeIcon,
+  Layers,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { inventoryApi, warehouseApi } from '../../services/api';
-import { InventoryBalance, Warehouse, StorageLocation } from '../../types';
+import { InventoryBalance, Warehouse } from '../../types';
 import { soundEffects } from '../../utils/soundEffects';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 
@@ -25,6 +25,8 @@ export const InventoryPage: React.FC = () => {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
+  const [showEmptyBins, setShowEmptyBins] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<'BY_BIN' | 'BY_PRODUCT'>('BY_BIN');
 
   // Adjustment Modal
   const [adjModalOpen, setAdjModalOpen] = useState<boolean>(false);
@@ -90,8 +92,9 @@ export const InventoryPage: React.FC = () => {
   };
 
   const openTransferModal = (b: InventoryBalance) => {
+    if (b.quantity_on_hand <= 0) return;
     setTransferBalance(b);
-    setTransferQty(Math.min(b.quantity_on_hand, 10));
+    setTransferQty(Math.min(b.quantity_on_hand, 10) || 1);
     setTransferNotes('');
     setTransferError(null);
 
@@ -170,12 +173,75 @@ export const InventoryPage: React.FC = () => {
     }
   };
 
-  const filtered = balances.filter(
-    (b) =>
-      b.product_name.toLowerCase().includes(search.toLowerCase()) ||
-      b.product_sku.toLowerCase().includes(search.toLowerCase()) ||
-      b.location_code.toLowerCase().includes(search.toLowerCase())
-  );
+  // Compute true product-wide totals across all bins
+  const { productTotalsMap, productSummaries, emptyBinCount, totalPieces, lowStockSkuCount } = useMemo(() => {
+    const totals: Record<number, number> = {};
+    const grouped: Record<
+      number,
+      {
+        product_id: number;
+        product_sku: string;
+        product_name: string;
+        apw_g?: number;
+        minimum_stock: number;
+        total_qty: number;
+        bins: InventoryBalance[];
+      }
+    > = {};
+
+    let emptyCount = 0;
+    let grandTotal = 0;
+
+    for (const b of balances) {
+      totals[b.product_id] = (totals[b.product_id] || 0) + b.quantity_on_hand;
+      grandTotal += b.quantity_on_hand;
+      if (b.quantity_on_hand <= 0) emptyCount += 1;
+
+      if (!grouped[b.product_id]) {
+        grouped[b.product_id] = {
+          product_id: b.product_id,
+          product_sku: b.product_sku,
+          product_name: b.product_name,
+          apw_g: b.apw_g,
+          minimum_stock: b.minimum_stock,
+          total_qty: 0,
+          bins: [],
+        };
+      }
+      grouped[b.product_id].total_qty += b.quantity_on_hand;
+      grouped[b.product_id].bins.push(b);
+    }
+
+    const summaries = Object.values(grouped).sort((a, b) => b.total_qty - a.total_qty);
+    const lowCount = summaries.filter((s) => s.total_qty <= s.minimum_stock).length;
+
+    return {
+      productTotalsMap: totals,
+      productSummaries: summaries,
+      emptyBinCount: emptyCount,
+      totalPieces: grandTotal,
+      lowStockSkuCount: lowCount,
+    };
+  }, [balances]);
+
+  const filtered = balances.filter((b) => {
+    if (!showEmptyBins && b.quantity_on_hand <= 0) return false;
+    const q = search.toLowerCase();
+    return (
+      b.product_name.toLowerCase().includes(q) ||
+      b.product_sku.toLowerCase().includes(q) ||
+      b.location_code.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredSummaries = productSummaries.filter((s) => {
+    const q = search.toLowerCase();
+    return (
+      s.product_name.toLowerCase().includes(q) ||
+      s.product_sku.toLowerCase().includes(q) ||
+      s.bins.some((b) => b.location_code.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12">
@@ -186,7 +252,7 @@ export const InventoryPage: React.FC = () => {
             Inventory Balances
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Real-time on-hand piece counts tracked per warehouse and individual storage bin
+            Real-time on-hand piece counts tracked across storage bins &amp; SKU totals
           </p>
         </div>
 
@@ -197,6 +263,31 @@ export const InventoryPage: React.FC = () => {
           <Scale className="w-4 h-4" />
           Live Scale Transaction
         </Link>
+      </div>
+
+      {/* Quick KPI Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="glass-card p-4 rounded-2xl border border-slate-800/80">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Total Stock Pieces</span>
+          <div className="text-2xl font-bold font-mono text-white mt-1">{totalPieces.toLocaleString()}</div>
+        </div>
+        <div className="glass-card p-4 rounded-2xl border border-slate-800/80">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Active Stocked Bins</span>
+          <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+            {(balances.length - emptyBinCount).toLocaleString()}
+          </div>
+        </div>
+        <div className="glass-card p-4 rounded-2xl border border-slate-800/80">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Low / Out SKUs</span>
+          <div className="text-2xl font-bold font-mono text-amber-400 mt-1 flex items-center gap-2">
+            {lowStockSkuCount}
+            {lowStockSkuCount > 0 && <AlertTriangle className="w-4 h-4 text-amber-400" />}
+          </div>
+        </div>
+        <div className="glass-card p-4 rounded-2xl border border-slate-800/80">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Empty Bins (0 pcs)</span>
+          <div className="text-2xl font-bold font-mono text-slate-400 mt-1">{emptyBinCount}</div>
+        </div>
       </div>
 
       {adjSuccess && (
@@ -223,10 +314,10 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Search Input */}
-      <div className="glass-card p-4 rounded-2xl">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" />
+      {/* Search & View Controls */}
+      <div className="glass-card p-4 rounded-2xl flex flex-col md:flex-row gap-3 md:items-center justify-between">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-2.5 pointer-events-none" />
           <input
             type="text"
             placeholder="Search by SKU, product name, or location bin code..."
@@ -235,95 +326,249 @@ export const InventoryPage: React.FC = () => {
             className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono transition-colors"
           />
         </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setViewMode('BY_BIN')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                viewMode === 'BY_BIN' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              By Bin
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('BY_PRODUCT')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                viewMode === 'BY_PRODUCT' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              By Product Summary
+            </button>
+          </div>
+
+          {viewMode === 'BY_BIN' && emptyBinCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowEmptyBins((prev) => !prev)}
+              className={`px-3 py-2 rounded-xl text-xs font-mono border flex items-center gap-1.5 transition-all cursor-pointer ${
+                showEmptyBins
+                  ? 'bg-slate-800 text-white border-slate-600'
+                  : 'bg-slate-950 text-slate-400 hover:text-slate-200 border-slate-800'
+              }`}
+            >
+              {showEmptyBins ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showEmptyBins ? `Hide Empty (${emptyBinCount})` : `Show Empty Bins (${emptyBinCount})`}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Table of Balances */}
       <div className="glass-card rounded-2xl shadow-xl overflow-hidden border border-slate-800/80">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-slate-950/70 text-slate-400 border-b border-slate-800 uppercase tracking-wider text-[11px]">
-              <tr>
-                <th className="py-3.5 px-4">SKU</th>
-                <th className="py-3.5 px-4 font-sans">Product Name</th>
-                <th className="py-3.5 px-4">Location Bin</th>
-                <th className="py-3.5 px-4 text-right">APW</th>
-                <th className="py-3.5 px-4 text-right">Min Stock</th>
-                <th className="py-3.5 px-4 text-right">Quantity On Hand</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-slate-300">
-              {filtered.length === 0 ? (
+          {viewMode === 'BY_BIN' ? (
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="bg-slate-950/70 text-slate-400 border-b border-slate-800 uppercase tracking-wider text-[11px]">
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
-                    No inventory records match your query.
-                  </td>
+                  <th className="py-3.5 px-4">SKU</th>
+                  <th className="py-3.5 px-4 font-sans">Product Name</th>
+                  <th className="py-3.5 px-4">Location Bin</th>
+                  <th className="py-3.5 px-4 text-right">APW</th>
+                  <th className="py-3.5 px-4 text-right">Min Stock</th>
+                  <th className="py-3.5 px-4 text-right">Bin Qty (SKU Total)</th>
+                  <th className="py-3.5 px-4 text-center">Status</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
-              ) : (
-                filtered.map((b) => {
-                  const isOut = b.quantity_on_hand <= 0;
-                  const isLow = b.quantity_on_hand <= b.minimum_stock;
-                  return (
-                    <tr key={b.id} className="hover:bg-slate-850/40 transition-colors">
-                      <td className="py-3.5 px-4 text-blue-400 font-bold">{b.product_sku}</td>
-                      <td className="py-3.5 px-4 font-sans font-medium text-white">{b.product_name}</td>
-                      <td className="py-3.5 px-4">
-                        <span className="text-slate-300 flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                          {b.location_code}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-400">
-                        {b.apw_g ? `${b.apw_g.toFixed(3)} g` : '-'}
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-400">{b.minimum_stock}</td>
-                      <td
-                        className={`py-3.5 px-4 text-right font-bold text-sm ${
-                          isOut ? 'text-rose-400' : isLow ? 'text-amber-400' : 'text-emerald-400'
-                        }`}
-                      >
-                        {b.quantity_on_hand.toLocaleString()}
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        {isOut ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] bg-rose-950 text-rose-400 border border-rose-800 font-sans font-semibold">
-                            Out of Stock
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
+                      Loading inventory balances...
+                    </td>
+                  </tr>
+                ) : filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
+                      {balances.length > 0 && !showEmptyBins
+                        ? `No active non-zero bins match. (${emptyBinCount} empty bins hidden)`
+                        : 'No inventory records match your query.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((b) => {
+                    const productTotal = b.total_product_stock ?? productTotalsMap[b.product_id] ?? b.quantity_on_hand;
+                    const isBinEmpty = b.quantity_on_hand <= 0;
+                    const isProductOut = productTotal <= 0;
+                    const isProductLow = productTotal > 0 && productTotal <= b.minimum_stock;
+
+                    return (
+                      <tr key={b.id} className="hover:bg-slate-850/40 transition-colors">
+                        <td className="py-3.5 px-4 text-blue-400 font-bold">{b.product_sku}</td>
+                        <td className="py-3.5 px-4 font-sans font-medium text-white">{b.product_name}</td>
+                        <td className="py-3.5 px-4">
+                          <span className="text-slate-300 flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                            {b.location_code}
                           </span>
-                        ) : isLow ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] bg-amber-950 text-amber-400 border border-amber-800 font-sans font-semibold">
-                            Low Stock
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans font-semibold">
-                            Optimal
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            title="Relocate / transfer pieces to another storage bin"
-                            onClick={() => openTransferModal(b)}
-                            className="px-2.5 py-1 rounded bg-blue-950 hover:bg-blue-900 text-blue-400 hover:text-white border border-blue-800/60 text-xs font-sans font-medium flex items-center gap-1 transition-colors"
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-slate-400">
+                          {b.apw_g ? `${b.apw_g.toFixed(3)} g` : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-slate-400">{b.minimum_stock}</td>
+                        <td className="py-3.5 px-4 text-right">
+                          <span
+                            className={`font-bold text-sm ${
+                              isBinEmpty ? 'text-slate-500' : isProductLow ? 'text-amber-400' : 'text-emerald-400'
+                            }`}
                           >
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                            Transfer
-                          </button>
-                          <button
-                            onClick={() => openAdjustmentModal(b)}
-                            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-sans font-medium transition-colors"
-                          >
-                            Adjust
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                            {b.quantity_on_hand.toLocaleString()}
+                          </span>
+                          {productTotal !== b.quantity_on_hand && (
+                            <span className="text-[10px] text-slate-500 ml-1.5">
+                              (Total: {productTotal.toLocaleString()})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          {isProductOut ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-rose-950 text-rose-400 border border-rose-800 font-sans font-semibold">
+                              Out of Stock
+                            </span>
+                          ) : isBinEmpty ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800/80 text-slate-400 border border-slate-700 font-sans font-semibold">
+                              Empty Bin
+                            </span>
+                          ) : isProductLow ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-amber-950 text-amber-400 border border-amber-800 font-sans font-semibold">
+                              Low Stock
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans font-semibold">
+                              Optimal
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBinEmpty}
+                              title={
+                                isBinEmpty
+                                  ? 'No stock in this bin to transfer'
+                                  : 'Relocate / transfer pieces to another storage bin'
+                              }
+                              onClick={() => openTransferModal(b)}
+                              className="px-2.5 py-1 rounded bg-blue-950 hover:bg-blue-900 text-blue-400 hover:text-white border border-blue-800/60 text-xs font-sans font-medium flex items-center gap-1 transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-blue-950 disabled:hover:text-blue-400"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                              Transfer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openAdjustmentModal(b)}
+                              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-sans font-medium transition-colors"
+                            >
+                              Adjust
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="bg-slate-950/70 text-slate-400 border-b border-slate-800 uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="py-3.5 px-4">SKU</th>
+                  <th className="py-3.5 px-4 font-sans">Product Name</th>
+                  <th className="py-3.5 px-4">Stocked Bins</th>
+                  <th className="py-3.5 px-4 text-right">APW</th>
+                  <th className="py-3.5 px-4 text-right">Min Stock</th>
+                  <th className="py-3.5 px-4 text-right">Total On Hand</th>
+                  <th className="py-3.5 px-4 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
+                      Loading inventory summary...
+                    </td>
+                  </tr>
+                ) : filteredSummaries.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
+                      No products match your query.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSummaries.map((s) => {
+                    const activeBins = s.bins.filter((b) => b.quantity_on_hand > 0);
+                    const isOut = s.total_qty <= 0;
+                    const isLow = s.total_qty > 0 && s.total_qty <= s.minimum_stock;
+                    return (
+                      <tr key={s.product_id} className="hover:bg-slate-850/40 transition-colors">
+                        <td className="py-3.5 px-4 text-blue-400 font-bold">{s.product_sku}</td>
+                        <td className="py-3.5 px-4 font-sans font-medium text-white">{s.product_name}</td>
+                        <td className="py-3.5 px-4">
+                          {activeBins.length === 0 ? (
+                            <span className="text-slate-500 italic font-sans">No stocked bins</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeBins.map((b) => (
+                                <span
+                                  key={b.id}
+                                  className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-200"
+                                >
+                                  {b.location_code}: <strong className="text-emerald-400">{b.quantity_on_hand}</strong>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-slate-400">
+                          {s.apw_g ? `${s.apw_g.toFixed(3)} g` : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-slate-400">{s.minimum_stock}</td>
+                        <td
+                          className={`py-3.5 px-4 text-right font-bold text-sm ${
+                            isOut ? 'text-rose-400' : isLow ? 'text-amber-400' : 'text-emerald-400'
+                          }`}
+                        >
+                          {s.total_qty.toLocaleString()}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          {isOut ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-rose-950 text-rose-400 border border-rose-800 font-sans font-semibold">
+                              Out of Stock
+                            </span>
+                          ) : isLow ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-amber-950 text-amber-400 border border-amber-800 font-sans font-semibold">
+                              Low Stock
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans font-semibold">
+                              Optimal
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 

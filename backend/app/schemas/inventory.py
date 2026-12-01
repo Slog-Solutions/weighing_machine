@@ -55,6 +55,7 @@ class InventoryBalanceResponse(BaseModel):
     location_code: str
     warehouse_name: str
     quantity_on_hand: int
+    total_product_stock: int = 0
     minimum_stock: int
     apw_g: Optional[float] = None
     updated_at: datetime

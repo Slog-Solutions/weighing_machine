@@ -8,8 +8,6 @@ export const Header: React.FC = () => {
   const { logout } = useAuth();
   const {
     reading,
-    tare,
-    zero,
     usbConnected,
     usbPortLabel,
     webSerialSupported,
@@ -120,46 +118,32 @@ export const Header: React.FC = () => {
                 <span className="text-[10px] text-slate-400">g</span>
               </div>
 
-              {/* Quick Actions */}
-              <div className="flex items-center gap-1 pl-1">
-                <button
-                  type="button"
-                  onClick={() => tare()}
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 text-[10px] font-bold border border-amber-900/40 transition-colors"
-                  title="Capture Tare (T)"
-                >
-                  Tare
-                </button>
-                <button
-                  type="button"
-                  onClick={() => zero()}
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[10px] font-bold border border-slate-700 transition-colors"
-                  title="Zero Scale (Z)"
-                >
-                  Zero
-                </button>
-                {webSerialSupported && !usbConnected && (
-                  <button
-                    type="button"
-                    onClick={() => void connectUsbScale()}
-                    className="ml-1 px-2 py-0.5 rounded bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 text-[10px] font-bold border border-blue-500/40 transition-colors flex items-center gap-1"
-                    title="Connect physical scale via USB/COM port in browser"
-                  >
-                    <Usb className="w-3 h-3" />
-                    Pair USB
-                  </button>
-                )}
-                {usbConnected && (
-                  <button
-                    type="button"
-                    onClick={() => void disconnectUsbScale()}
-                    className="ml-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900/50 text-slate-400 hover:text-rose-300 text-[10px] font-bold border border-slate-700 transition-colors"
-                    title="Disconnect browser USB scale"
-                  >
-                    Unplug
-                  </button>
-                )}
-              </div>
+              {/* USB Connection Quick Toggle */}
+              {(webSerialSupported || usbConnected) && (
+                <div className="flex items-center gap-1 pl-1">
+                  {webSerialSupported && !usbConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void connectUsbScale()}
+                      className="px-2 py-0.5 rounded bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 text-[10px] font-bold border border-blue-500/40 transition-colors flex items-center gap-1"
+                      title="Connect physical scale via USB/COM port in browser"
+                    >
+                      <Usb className="w-3 h-3" />
+                      Pair USB
+                    </button>
+                  )}
+                  {usbConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void disconnectUsbScale()}
+                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900/50 text-slate-400 hover:text-rose-300 text-[10px] font-bold border border-slate-700 transition-colors"
+                      title="Disconnect browser USB scale"
+                    >
+                      Unplug
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           ) : webSerialSupported ? (
             <button

@@ -249,3 +249,42 @@ class TestInventoryOperations:
         # Verify balance only increased once (1000, NOT 2000)
         balances = InventoryService.get_balances(db_session, product_id=prod.id)
         assert balances[0].quantity_on_hand == 1000
+
+    def test_transfer_idempotency_and_totals(self, db_session):
+        prod = ProductService.create_product(
+            db_session,
+            ProductCreate(sku="CAP-100UF", name="100uF Capacitor"),
+        )
+        loc1 = db_session.query(StorageLocation).filter(StorageLocation.location_code == "BIN-A1").first()
+        loc2 = db_session.query(StorageLocation).filter(StorageLocation.location_code == "BIN-B2").first()
+
+        # Attempt issue on empty bin should raise without creating a 0 balance row
+        with pytest.raises(ValueError, match="Insufficient stock"):
+            InventoryService.issue_stock(
+                db_session,
+                StockOutwardRequest(product_id=prod.id, storage_location_id=loc1.id, quantity=5, idempotency_key="OUT-EMPTY-1"),
+                user_id=1,
+            )
+        assert len(InventoryService.get_balances(db_session, product_id=prod.id)) == 0
+
+        # Receive 100 and transfer 40 twice with same idempotency key
+        InventoryService.receive_stock(
+            db_session,
+            StockInwardRequest(product_id=prod.id, storage_location_id=loc1.id, quantity=100, idempotency_key="IN-CAP-1"),
+            user_id=1,
+        )
+        xfer = StockTransferRequest(
+            product_id=prod.id,
+            from_location_id=loc1.id,
+            to_location_id=loc2.id,
+            quantity=40,
+            idempotency_key="XFER-IDEM-1",
+        )
+        out1, in1 = InventoryService.transfer_stock(db_session, xfer, user_id=1)
+        out2, in2 = InventoryService.transfer_stock(db_session, xfer, user_id=1)
+        assert out1.id == out2.id
+        assert in1.id == in2.id
+        assert "BIN-B2" in out1.notes
+
+        totals = InventoryService.get_product_totals(db_session)
+        assert totals[prod.id] == 100
